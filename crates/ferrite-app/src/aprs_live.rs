@@ -111,10 +111,18 @@ impl<const N: usize> KissQueue<N> {
     /// KISS-14: as many frames from the front as fit in `buf` ([`ferrite_core::audio::burst_push`]'s layout), for
     /// one key-up: the bytes used, the frames, and the first frame's TX delay (the burst's).
     pub fn pop_burst(&mut self, buf: &mut [u8]) -> Option<(usize, usize, u8)> {
+        self.pop_burst_each(buf, |_| {})
+    }
+
+    /// KISS-14, KISS-16: [`KissQueue::pop_burst`], also handing each frame it takes to `each`: the ACKMODE echo
+    /// keeps them until the key-up's audio is out, then sends them back with command 12.
+    pub fn pop_burst_each(&mut self, buf: &mut [u8], mut each: impl FnMut(&[u8])) -> Option<(usize, usize, u8)> {
         let txdelay = self.buf.get(2).copied().filter(|_| self.frames > 0)?;
         let (mut used, mut n) = (0, 0);
         while let Some(len) = self.front_len() {
-            let Some(end) = ferrite_core::audio::burst_push(buf, used, &self.buf[Self::HEAD..Self::HEAD + len]) else { break };
+            let frame = &self.buf[Self::HEAD..Self::HEAD + len];
+            let Some(end) = ferrite_core::audio::burst_push(buf, used, frame) else { break };
+            each(frame);
             used = end;
             n += 1;
             self.drop_front();

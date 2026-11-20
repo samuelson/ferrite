@@ -20,6 +20,8 @@
 use super::dsp::{Burst, Frame, Heard, AFSK_DONE, AFSK_TX, APRS_RX};
 use crate::chan::DSP;
 use crate::store::Store;
+use core::cell::RefCell;
+use critical_section::Mutex;
 use ferrite_app::aprs_live::uaprs::kiss;
 use ferrite_app::aprs_live::{Clear, ClearWait, KissQueue, CLEAR_WAIT_MS, FRAME_MAX};
 use ferrite_app::data::{Data, Event, MsgState, Src};
@@ -48,6 +50,50 @@ enum Tx {
     /// card's count), waiting for the Radio task; its refusal count when asked (TX-50: a new one is ours).
     Keying { at_ms: u32, what: &'static str, refusals: u8 },
     Playing { at_ms: u32 },
+}
+
+/// KISS-16 (Winlink Packet, BPQ's and Dire Wolf's ACKMODE): the frames of the key-up on air, in the burst's
+/// layout ([`burst_push`]: a 2-byte length ahead of each), so each can be echoed to the host once its audio is out.
+/// In BSS, not on the UI task's stack (SBAR-23), as the frames it copies are not there either.
+struct Aired {
+    buf: [u8; BURST_MAX],
+    used: usize,
+}
+
+static AIRED: Mutex<RefCell<Aired>> = Mutex::new(RefCell::new(Aired { buf: [0; BURST_MAX], used: 0 }));
+
+/// A frame going out in this key-up, kept for the ACKMODE echo (KISS-16). A burst longer than the buffer keeps the
+/// frames that fit; the echo then reports fewer than went out, which a host is free to read as a late one.
+fn aired_push(f: &[u8]) {
+    critical_section::with(|cs| {
+        let mut a = AIRED.borrow_ref_mut(cs);
+        let at = a.used;
+        if let Some(end) = burst_push(&mut a.buf, at, f) {
+            a.used = end;
+        }
+    });
+}
+
+/// The next aired frame into `f` (oldest first), or false when the key-up's frames have all been taken.
+fn aired_pop(f: &mut Frame) -> bool {
+    critical_section::with(|cs| {
+        let mut a = AIRED.borrow_ref_mut(cs);
+        let used = a.used;
+        let len = a.buf.get(..2).map(|l| u16::from_le_bytes([l[0], l[1]]) as usize);
+        let Some(len) = len.filter(|&len| len <= FRAME_MAX && used >= 2 + len) else {
+            a.used = 0;
+            return false;
+        };
+        f.len = len as u16;
+        f.b[..len].copy_from_slice(&a.buf[2..2 + len]);
+        a.buf.copy_within(2 + len..used, 0);
+        a.used = used - (2 + len);
+        true
+    })
+}
+
+fn aired_clear() {
+    critical_section::with(|cs| AIRED.borrow_ref_mut(cs).used = 0);
 }
 
 pub struct Aprs {
@@ -282,7 +328,15 @@ impl Aprs {
                     let mut out = Burst { len: 0, txdelay_10ms: self.frame.txdelay_10ms, fx25: self.frame.fx25, level: self.frame.level, b: [0; BURST_MAX] };
                     let mut frames = 1;
                     if what == "KISS" {
-                        if let Some((used, n, txdelay)) = self.kiss_q.pop_burst(&mut out.b) {
+                        // KISS-16: with ACKMODE on, each frame is kept as it is packed, to be echoed as the key-up
+                        // ends (the host starts its retry timer from the frame's end)
+                        let ack = self.params.ack_mode;
+                        aired_clear();
+                        if let Some((used, n, txdelay)) = self.kiss_q.pop_burst_each(&mut out.b, |f| {
+                            if ack {
+                                aired_push(f);
+                            }
+                        }) {
                             (out.len, out.txdelay_10ms, out.fx25, out.level, frames) = (used as u16, txdelay, 0, 1, n);
                         }
                     } else if let Some(used) = burst_push(&mut out.b, 0, self.frame.bytes()) {
@@ -344,6 +398,12 @@ impl Aprs {
                     kiss_log(|b| {
                         let _ = ufmt::uwrite!(b, "aprs: played in {} ms{}", ms, if done { "" } else { ", timed out" });
                     });
+                    // KISS-16: a key-up whose audio finished has its frames echoed to the host (a timed out one's
+                    // did not all go, and is not)
+                    if done && self.params.ack_mode {
+                        echo_aired(kiss_cable);
+                    }
+                    aired_clear();
                     transmit::data_unkey(app, SLOT_C);
                     self.tx = Tx::Idle;
                 }
@@ -413,6 +473,27 @@ impl Aprs {
             }
             Tx::Idle => {}
         }
+    }
+}
+
+/// KISS-16 (ACKMODE): each frame of the key-up whose audio finished, echoed to the host with command 12, on the port
+/// it came in on: the host starts its retry timer from the frame's end, not from its own send.
+fn echo_aired(kiss_cable: bool) {
+    let out = if kiss_cable { &crate::chan::TERM_OUT } else { &crate::chan::BT_OUT };
+    let mut f = Frame { len: 0, txdelay_10ms: 0, fx25: 0, level: 1, b: [0; FRAME_MAX] };
+    let mut any = false;
+    while aired_pop(&mut f) {
+        // decision 290: held against the DSP task's audio frames, as every thread-mode writer of TERM_OUT
+        crate::chan::term_out_locked(|| {
+            kiss::encode_cmd(0, kiss::ACKMODE, f.bytes(), |b| out.put(b));
+        });
+        if kiss_cable {
+            crate::hal::uart::tx_ring(crate::report::UART_CPS, &crate::chan::TERM_OUT);
+        }
+        any = true;
+    }
+    if any {
+        crate::chan::TERM_WAKE.signal(());
     }
 }
 

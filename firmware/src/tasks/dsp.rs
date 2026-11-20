@@ -71,8 +71,9 @@ pub enum Heard {
     Miss(uafsk::Miss, u16),
 }
 
-/// Frames heard, to the UI task's APRS task: two deep (a second waits while the first is read; 672 B).
-pub static APRS_RX: Channel<M, Heard, 2> = Channel::new();
+/// Frames heard, to the UI task's APRS task: eight deep, a connected-mode window (Winlink sends several frames
+/// in one transmission; two deep dropped the rest).
+pub static APRS_RX: Channel<M, Heard, 8> = Channel::new();
 /// A frame to send on the transmission the UI task just keyed, and its "sent" (true) or "not sent" (false).
 pub static AFSK_TX: Signal<M, Burst> = Signal::new();
 pub static AFSK_DONE: Signal<M, bool> = Signal::new();

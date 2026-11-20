@@ -1,15 +1,24 @@
 //! KISS (Chepponis and Karn, 1987): AX.25 frames between a TNC and a host over a serial line. Each frame is
 //! `FEND, command, data, FEND`, with FEND and FESC in the data escaped. Command 0x00 (port 0) carries a frame.
+//! Command 12 is ACKMODE (BPQ, Dire Wolf, Winlink Packet): the host asks for it, and the TNC echoes each frame
+//! back with command 12 once that frame has gone out, so the host starts its retry timer then.
 
 pub const FEND: u8 = 0xC0;
 pub const FESC: u8 = 0xDB;
 pub const TFEND: u8 = 0xDC;
 pub const TFESC: u8 = 0xDD;
+/// Command 12: ACKMODE. A byte of 1 turns it on, 0 off. A report uses this command and the frame that went out.
+pub const ACKMODE: u8 = 12;
 
 /// Data frame on port `port` (0 to 15): the KISS bytes, one at a time through `out`.
-pub fn encode(port: u8, frame: &[u8], mut out: impl FnMut(u8)) {
+pub fn encode(port: u8, frame: &[u8], out: impl FnMut(u8)) {
+    encode_cmd(port, 0, frame, out);
+}
+
+/// As [`encode`], with a command nibble. An ACKMODE report is command [`ACKMODE`].
+pub fn encode_cmd(port: u8, cmd: u8, frame: &[u8], mut out: impl FnMut(u8)) {
     out(FEND);
-    out((port & 15) << 4);
+    out((port & 15) << 4 | cmd & 15);
     for &b in frame {
         match b {
             FEND => {
@@ -100,7 +109,7 @@ impl<const N: usize> Decoder<N> {
     }
 }
 
-/// The TNC settings a host can send (KISS commands 1 to 5), in KISS's units.
+/// The TNC settings a host can send (KISS commands 1 to 5, and 12), in KISS's units.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Params {
     /// Keying delay before data, 10 ms units (command 1). Default 50 (500 ms).
@@ -114,11 +123,13 @@ pub struct Params {
     /// Command 5, kept as sent. [`Access`] never acts on it: a half-duplex radio always listens before it
     /// transmits.
     pub full_duplex: bool,
+    /// Command 12, ACKMODE. Off until a host asks: nothing is echoed after a transmission.
+    pub ack_mode: bool,
 }
 
 impl Default for Params {
     fn default() -> Self {
-        Params { tx_delay: 50, persistence: 63, slot_time: 10, tx_tail: 0, full_duplex: false }
+        Params { tx_delay: 50, persistence: 63, slot_time: 10, tx_tail: 0, full_duplex: false, ack_mode: false }
     }
 }
 
@@ -160,6 +171,7 @@ impl Params {
             (3, Some(v)) => self.slot_time = v,
             (4, Some(v)) => self.tx_tail = v,
             (5, Some(v)) => self.full_duplex = v != 0,
+            (ACKMODE, Some(v)) => self.ack_mode = v != 0,
             _ => return Command::Unknown,
         }
         Command::Set
