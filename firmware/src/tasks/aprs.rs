@@ -49,6 +49,9 @@ enum Tx {
     /// Keyed for [`Aprs::frame`] (a `what`: a beacon goes on APRS-53's Sent page, a KISS frame on the KISS
     /// card's count), waiting for the Radio task; its refusal count when asked (TX-50: a new one is ours).
     Keying { at_ms: u32, what: &'static str, refusals: u8 },
+    /// On the air. The deadline is `at_ms`, the key-up's start ([`PLAY_WAIT_MS`]); a window that runs out of time is
+    /// unkeyed but stays here until the DSP task says it has stopped, so the next key-up is a new one and not this
+    /// one's late "done".
     Playing { at_ms: u32 },
 }
 
@@ -109,6 +112,8 @@ pub struct Aprs {
     kiss_q: KissQueue,
     /// KISS-13: since when the front frame has waited for a clear moment (its 5 s), once it is the one being tried.
     kiss_at: Option<u32>,
+    /// The play timeout unkeyed this transmission: [`Tx::Playing`] waits for the DSP task to stop before it goes.
+    cut: bool,
     access: kiss::Access,
     clear: ClearWait,
     seed: u32,
@@ -117,7 +122,7 @@ pub struct Aprs {
 impl Aprs {
     pub fn new() -> Self {
         let params = kiss::Params { tx_delay: TXDELAY_10MS, ..kiss::Params::default() };
-        Aprs { on: false, last_s: u32::MAX, tx: Tx::Idle, frame: Frame { len: 0, txdelay_10ms: 0, fx25: 0, level: 1, b: [0; FRAME_MAX] }, kiss: kiss::Decoder::new(), params, kiss_q: KissQueue::new(), kiss_at: None, access: kiss::Access::default(), clear: ClearWait::default(), seed: 0x2545_F491 }
+        Aprs { on: false, last_s: u32::MAX, tx: Tx::Idle, frame: Frame { len: 0, txdelay_10ms: 0, fx25: 0, level: 1, b: [0; FRAME_MAX] }, kiss: kiss::Decoder::new(), params, kiss_q: KissQueue::new(), kiss_at: None, cut: false, access: kiss::Access::default(), clear: ClearWait::default(), seed: 0x2545_F491 }
     }
 
     /// A byte from the KISS port, the cable or Bluetooth (KISS-6; TERM-2's route on the cable).
@@ -393,19 +398,32 @@ impl Aprs {
             }
             Tx::Playing { at_ms } => {
                 let done = AFSK_DONE.try_take().is_some();
-                if done || now_ms.wrapping_sub(*at_ms) > PLAY_WAIT_MS {
+                if done {
                     let ms = now_ms.wrapping_sub(*at_ms);
                     kiss_log(|b| {
-                        let _ = ufmt::uwrite!(b, "aprs: played in {} ms{}", ms, if done { "" } else { ", timed out" });
+                        let _ = ufmt::uwrite!(b, "aprs: played in {} ms", ms);
                     });
-                    // KISS-16: a key-up whose audio finished has its frames echoed to the host (a timed out one's
-                    // did not all go, and is not)
-                    if done && self.params.ack_mode {
+                    // KISS-16: a key-up whose audio finished has its frames echoed to the host
+                    if !self.cut && self.params.ack_mode {
                         echo_aired(kiss_cable);
                     }
                     aired_clear();
-                    transmit::data_unkey(app, SLOT_C);
+                    if !self.cut {
+                        transmit::data_unkey(app, SLOT_C);
+                    }
+                    self.cut = false;
                     self.tx = Tx::Idle;
+                } else if !self.cut && now_ms.wrapping_sub(*at_ms) > PLAY_WAIT_MS {
+                    // The frame never finished: unkeyed here (the frames waiting stay queued for the next key-up).
+                    // This then waits for the DSP task to stop before anything keys again, so a new key-up is
+                    // never taken for this one's end.
+                    let ms = now_ms.wrapping_sub(*at_ms);
+                    kiss_log(|b| {
+                        let _ = ufmt::uwrite!(b, "aprs: played in {} ms, timed out", ms);
+                    });
+                    transmit::data_unkey(app, SLOT_C);
+                    aired_clear();
+                    self.cut = true;
                 }
             }
             // KISS-2: the app's frame, exempt from the 30 s spacing, once the channel is clear (p-persistence).
