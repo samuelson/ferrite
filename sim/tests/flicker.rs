@@ -254,6 +254,9 @@ const BUDGET: &[(&str, u64)] = &[
     ("B25 SSTV", 130000),
     // the list drawn whole on opening (72,000 px measured Nov 24, 2026); the rows only when a message comes
     ("B26 ACARS", 90000),
+    // KISS-17: the frequency band, then the port, the counts and the state: drawn whole on opening (88,088 px
+    // measured Dec 3, 2026), then only what changes
+    ("B27 KISS TNC", 110000),
     ("B15 Frequency counter", 142000),
     ("B17 Alert", 2541000),
     ("B18 Crossband repeater", 135000),

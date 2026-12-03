@@ -68,6 +68,7 @@ pub mod hf;
 pub mod home;
 pub mod info;
 pub mod keytest;
+pub mod kiss;
 pub mod layouts;
 pub mod link;
 pub(crate) mod lists;
@@ -158,6 +159,8 @@ pub enum Screen {
     KeyTest(keytest::KeyTest),
     Link(link::Link),
     Hf(hf::Hf),
+    /// The KISS TNC on its own frequency (chapter 26, KISS-17; MENU 0 3 9).
+    Kiss(kiss::Kiss),
     Alert(alert::Alert),
     /// A screen not built yet: its name and "coming" (any [`nav::Dest`] without its own screen).
     Coming(coming::Coming),
@@ -226,6 +229,7 @@ macro_rules! each {
             Screen::KeyTest($s) => $e,
             Screen::Link($s) => $e,
             Screen::Hf($s) => $e,
+            Screen::Kiss($s) => $e,
             Screen::Alert($s) => $e,
             Screen::Coming($s) => $e,
             Screen::Log($s) => $e,

@@ -1382,6 +1382,11 @@ impl App {
             if matches!(self.screen, Screen::Compose(c) if !c.quick_edit_on()) {
                 return screens::msgs::send(self, store);
             }
+            // KISS-3, KISS-17: the KISS screen's PTT does nothing, and its frequency box's too: the host keys the
+            // transmitter, and C is the TNC's slot meanwhile, not APRS mode's.
+            if screens::kiss::up(self) {
+                return;
+            }
             if self.pager_on() && self.aprs_slot(s) {
                 return self.open(Dest::Pages); // DEC-21: PTT on the pager slot opens Pages, never transmits
             }
@@ -1710,7 +1715,7 @@ impl App {
         // counter's: ferrite#142), broadcast, HF mode, crossband (two VFOs) or satellite mode (both chips awake, and
         // no GPS: ferrite#133): nothing that keeps a receiver sweeping or listening; menus and editing stay.
         if self.low_power()
-            && matches!(dest, Dest::Scan | Dest::BandScope | Dest::Counter | Dest::ToneSearch | Dest::HfMode | Dest::Crossband | Dest::Satellites)
+            && matches!(dest, Dest::Scan | Dest::BandScope | Dest::Counter | Dest::ToneSearch | Dest::HfMode | Dest::Crossband | Dest::Satellites | Dest::KissMode)
         {
             return self.lpm_refuse();
         }

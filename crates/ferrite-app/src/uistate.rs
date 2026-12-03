@@ -784,6 +784,13 @@ fn body<S: ChannelStore>(app: &App, cx: &Cx<S>, d: &mut Desc) {
         Screen::Sat(s) => sat_lines(app, &s, d),
         Screen::Sstv(s) => sstv_lines(app, cx, &s, d),
         Screen::Acars(a) => acars_lines(app, cx, &a, d),
+        Screen::Kiss(_) => {
+            // KISS-17 (LINK-19.4): the frequency, the port, the frames, and what slot C is doing
+            if let Some(l) = d.ln() {
+                crate::screens::kiss::line(app, cx.live, cx.store, l);
+            }
+            help(d, b"", b"");
+        }
         Screen::Pin(p) => {
             // PIN-2, PIN-3: the heading, a star per digit typed (never the digits), the wait or attempts left
             if let Some(l) = d.ln() {
@@ -1423,11 +1430,16 @@ fn card<S: ChannelStore>(app: &App, cx: &Cx<S>, s: u8, d: &mut Desc) {
         // APRS-29.2: Tracker decodes nothing, so its card has no last heard and no counts (its rows are `line=`)
         let tracker = app.aprs_holder() == Some(crate::aprs::Holder::Beacon);
         let pager = app.aprs_holder() == Some(crate::aprs::Holder::Pager); // DEC-20.2: `last` is the newest page
-        if !tracker {
+        // KISS-10, KISS-17: the TNC's card is its port and its own Sent/Heard counts; APRS's last heard, its
+        // stations' counts and its beacons wait while KISS holds C, and the line has Live View's room to keep to.
+        let kiss = app.aprs_holder() == Some(crate::aprs::Holder::Kiss);
+        if !tracker && !kiss {
             kq(l, "last", last.as_bytes());
         }
-        kq(l, "beacon", beacon.as_bytes());
-        if !tracker && !pager {
+        if !kiss {
+            kq(l, "beacon", beacon.as_bytes());
+        }
+        if !tracker && !pager && !kiss {
             let (boot, hour, _) = app.heard_counts(data);
             kn(l, "heard", boot as u32); // APRS-17.2: the card's counts, since power-on and in the last hour
             kn(l, "hour", hour as u32);
@@ -1532,6 +1544,7 @@ pub fn id(s: Screen) -> &'static str {
         Screen::Tones(_) => "Tones",
         Screen::Sstv(_) => "Sstv",
         Screen::Acars(_) => "Acars",
+        Screen::Kiss(_) => "KissTnc",
         Screen::Text(_) => "Text",
         Screen::Save(_) => "Save",
         Screen::Confirm(_) => "Confirm",

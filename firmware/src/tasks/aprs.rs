@@ -503,7 +503,9 @@ fn echo_aired(kiss_cable: bool) {
     while aired_pop(&mut f) {
         // decision 290: held against the DSP task's audio frames, as every thread-mode writer of TERM_OUT
         crate::chan::term_out_locked(|| {
-            kiss::encode_cmd(0, kiss::ACKMODE, f.bytes(), |b| out.put(b));
+            kiss::encode_cmd(0, kiss::ACKMODE, f.bytes(), |b| {
+                out.put(b); // KISS-4: a full ring drops the rest of the frame
+            });
         });
         if kiss_cable {
             crate::hal::uart::tx_ring(crate::report::UART_CPS, &crate::chan::TERM_OUT);

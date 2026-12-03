@@ -139,6 +139,66 @@ fn aprs_slot_is_locked() {
     assert!(a.cmds().iter().any(|c| matches!(c, RadioCmd::TuneSlot { slot: 2, .. })));
 }
 
+/// KISS-17: the TNC's own screen (MENU 0 3 9) turns KISS on and takes slot C to the TNC's frequency, not the APRS
+/// one; the knob, the digits and # move only that frequency; PTT never keys (the host does); SIDE2 swaps the port;
+/// BACK turns KISS off and gives C back.
+#[test]
+fn kiss_mode_screen() {
+    use crate::aprs::Holder;
+    use crate::screens::nav::Dest;
+    use crate::screens::Screen;
+    use ferrite_core::keys::PTT_A;
+    let mut t = T::new();
+    t.app.set_aprs_freq(14_439_000).expect("on the grid"); // 0 5 4, APRS's own
+    t.app.set_kiss_freq(14_509_000).expect("on the grid"); // the TNC's
+    t.app.set_watch(0);
+    t.cmds();
+    t.open(Dest::KissMode);
+    assert!(matches!(t.app.screen(), Screen::Kiss(_)), "the TNC's screen");
+    assert!(t.app.set.kiss_on() && t.app.set.kiss_on_cable(), "KISS on, on the cable");
+    assert_eq!(t.app.aprs_holder(), Some(Holder::Kiss), "KISS-9: KISS holds C");
+    let c = t.cmds();
+    assert!(c.contains(&RadioCmd::TuneSlot { slot: 2, freq: 14_509_000 }), "C on the TNC's frequency: {c:?}");
+    assert_eq!(t.app.tuned_freq(APRS_SLOT), 14_509_000);
+    assert_eq!(crate::screens::transmit::tx_freq(&t.app, APRS_SLOT), 14_509_000, "frames go out on the TNC's frequency");
+    assert_eq!(t.app.aprs_freq(), 14_439_000, "APRS keeps its own");
+    // The knob and # move the TNC's frequency alone.
+    t.cmds();
+    t.knob(1);
+    assert_eq!(t.app.kiss_freq(), 14_509_500);
+    assert!(t.cmds().contains(&RadioCmd::TuneSlot { slot: 2, freq: 14_509_500 }), "C follows");
+    assert_eq!(t.app.aprs_freq(), 14_439_000, "APRS untouched");
+    t.tap(Key::Hash);
+    assert_eq!((t.app.kiss_freq(), t.app.aprs_freq()), (crate::aprs::region_freq(t.app.set.region()), 14_439_000));
+    // MENU types it: the box opens, the mode stays under it.
+    t.tap(Key::Menu);
+    assert!(matches!(t.app.screen(), Screen::Entry(_)), "OK types the frequency");
+    assert!(t.app.set.kiss_on(), "the mode stays under the box");
+    let s = store();
+    t.app.key_down(Key::Ptt(PTT_A), t.t, &s);
+    assert!(t.app.radio.keyed.is_none(), "PTT on the box does not key: the host keys the transmitter");
+    assert!(matches!(t.app.screen(), Screen::Entry(_)), "and stays there");
+    t.app.key_up(Key::Ptt(PTT_A), t.t + 50, &s);
+    t.tap(Key::Exit);
+    assert!(matches!(t.app.screen(), Screen::Kiss(_)), "BACK from the box");
+    // SIDE2: the other port, said and kept (KISS-6.1).
+    t.tap(Key::Side(2));
+    assert_eq!(t.app.set.kiss_port, 2);
+    assert!(t.app.toast_up());
+    t.tap(Key::Side(2));
+    assert_eq!(t.app.set.kiss_port, 1);
+    // BACK: KISS off, and C back where it was.
+    let own = t.app.slot(APRS_SLOT).freq();
+    t.cmds();
+    t.tap(Key::Exit);
+    assert!(!t.app.set.kiss_on() && t.app.aprs_holder().is_none(), "the mode goes with the screen");
+    assert!(t.cmds().contains(&RadioCmd::TuneSlot { slot: 2, freq: own }), "C given back");
+    // Low Power Mode has no TNC (PWR-24).
+    t.app.set.lpm = crate::lpm::LPM_ON;
+    t.open(Dest::KissMode);
+    assert!(!matches!(t.app.screen(), Screen::Kiss(_)), "refused in Low Power Mode");
+}
+
 /// KISS-9 (decision 173): KISS on (Bluetooth with Bluetooth on, or the cable) makes C the APRS slot with APRS mode
 /// off: tuned to the APRS frequency, watched and awake, locked with KISS's message, a data key-up's frequency the
 /// APRS one; KISS off gives C back unless APRS mode is on.
