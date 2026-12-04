@@ -717,37 +717,6 @@ impl App {
         }
     }
 
-    /// KISS-17: the KISS TNC's frequency, its own (kept in the settings) or the region's; never [`App::aprs_freq`],
-    /// so a packet session on another channel leaves APRS where it is.
-    pub fn kiss_freq(&self) -> Freq10 {
-        match self.set.kiss_f5k {
-            0 => region_freq(self.set.region()),
-            k => k as Freq10 * 500,
-        }
-    }
-
-    /// KISS-17: the TNC's frequency by the knob, 5 kHz steps from where it is, within chip 0's range. C retunes only
-    /// while KISS holds it.
-    pub(crate) fn step_kiss_freq(&mut self, d: i32) {
-        let f = (self.kiss_freq() as i64 + d as i64 * 500).clamp(F_MIN as i64, F_MAX as i64) as Freq10;
-        let _ = self.set_kiss_freq(f); // clamped and on the grid already
-    }
-
-    /// KISS-17: the TNC's frequency typed: 64-300 MHz on the 5 kHz grid, the region's own kept as 0, as the APRS
-    /// frequency is. APRS keeps its own; C moves only while KISS holds it.
-    pub(crate) fn set_kiss_freq(&mut self, f: Freq10) -> Result<(), &'static str> {
-        if !(F_MIN..=F_MAX).contains(&f) {
-            return Err("Out of range: KISS takes 64-300 MHz");
-        }
-        if !f.is_multiple_of(500) {
-            return Err("Off the grid: KISS takes 5 kHz steps");
-        }
-        self.set.kiss_f5k = if f == region_freq(self.set.region()) { 0 } else { (f / 500) as u16 };
-        if self.set.kiss_on() {
-            self.send_slot(APRS_SLOT); // KISS-9: C follows its holder's frequency
-        }
-        Ok(())
-    }
 
     /// What the slot is tuned to: its own frequency, or C's held one on the APRS slot.
     pub fn tuned_freq(&self, s: u8) -> Freq10 {

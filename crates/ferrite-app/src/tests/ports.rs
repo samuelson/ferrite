@@ -180,7 +180,8 @@ fn kiss_beside_the_terminal() {
 /// reaches the KISS TNC and the frame to key is the client's AX.25 bytes exactly, as over the cable.
 #[test]
 fn kiss_over_bluetooth_in_ble_writes() {
-    use crate::aprs_live::{kiss_frame, uaprs::kiss};
+    use crate::aprs_live::uaprs::kiss;
+        use crate::tnc::kiss_frame;
     // APRS-ish UI frame: dest, source, one digi, control, PID, and information with both bytes KISS escapes
     let mut ax = Vec::new();
     for (call, ssid, last) in [(&b"APRS  "[..], 0u8, false), (b"VE7XYZ", 9, false), (b"WIDE1 ", 1, true)] {

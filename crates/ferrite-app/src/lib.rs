@@ -46,6 +46,8 @@ pub mod sample;
 pub mod sat;
 pub mod sstv;
 pub mod acars;
+/// The KISS TNC: packet apart from APRS (chapter 26), its own feature as SSTV and ACARS are.
+pub mod tnc;
 pub mod screens;
 pub mod slotctl;
 pub mod settings;

@@ -1036,7 +1036,8 @@ fn ax25(info: &[u8]) -> Vec<u8> {
 /// others were dropped as they arrived. Three come in one burst of bytes, as the UI task's pass takes them.
 #[test]
 fn kiss_frames_sent_together_all_wait_their_turn() {
-    use crate::aprs_live::{kiss_frame, uaprs::kiss, KissQueue};
+    use crate::aprs_live::uaprs::kiss;
+    use crate::tnc::{kiss_frame, KissQueue};
     let frames: Vec<Vec<u8>> = (0..3u8).map(|i| ax25(&[b':', b'0' + i, 0xC0, 0xDB])).collect();
     let mut wire = Vec::new();
     kiss::encode(0, &frames[0], |b| wire.push(b));
@@ -1069,7 +1070,8 @@ fn kiss_frames_sent_together_all_wait_their_turn() {
 /// takes the front one and the rest move up; room comes back as frames go.
 #[test]
 fn kiss_queue_full_drops_the_newest() {
-    use crate::aprs_live::{KissQueue, FRAME_MAX};
+    use crate::aprs_live::FRAME_MAX;
+    use crate::tnc::KissQueue;
     let big = |i: u8| ax25(&[b'a' + i; FRAME_MAX - 16]);
     let mut q = KissQueue::<1024>::new();
     assert!(q.push(&big(0), 30) && q.push(&big(1), 30) && q.push(&big(2), 30), "three of the longest fit");
@@ -1095,7 +1097,7 @@ fn kiss_queue_full_drops_the_newest() {
 /// raised to it.
 #[test]
 fn kiss_burst_takes_what_fits() {
-    use crate::aprs_live::{kiss_txdelay, KissQueue, KISS_TXDELAY_MIN};
+    use crate::tnc::{kiss_txdelay, KissQueue, KISS_TXDELAY_MIN};
     use ferrite_core::audio::{burst_bits, BURST_MAX};
     assert_eq!((kiss_txdelay(0), kiss_txdelay(9), kiss_txdelay(10), kiss_txdelay(50)), (10, 10, 10, 50));
     assert_eq!(KISS_TXDELAY_MIN, 10, "100 ms, the bottom of 0 5 9 3's range");
