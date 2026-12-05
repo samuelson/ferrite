@@ -1044,6 +1044,30 @@ fn kiss_keys_without_the_radios_callsign() {
     assert!(data_key(&mut a.app, APRS_SLOT, 0, b"Beacon"), "APRS frames key with a callsign");
 }
 
+/// KISS-14: a whole AX.25 window fits the queue — the kernel sends up to seven connected-mode frames of `paclen`
+/// bytes back to back (`window 7` in `axports`), and a frame that doesn't fit is dropped, so the session stalls and
+/// looks truncated (found on the air, Dec 4, 2026). At the largest paclen (255 + 15 of addresses, control and PID)
+/// that is 7 x 273 bytes.
+#[test]
+fn a_full_window_of_the_largest_frames_fits() {
+    use crate::aprs_live::FRAME_MAX;
+    use crate::tnc::KissQueue;
+    let frame = [0x82u8; 15 + 255];
+    assert!(frame.len() <= FRAME_MAX);
+    let mut q: KissQueue = KissQueue::new(); // the real one, KISS_QUEUE bytes
+    for i in 0..7 {
+        assert!(q.push(&frame, 30), "frame {i} of the window");
+    }
+    assert_eq!((q.len(), q.dropped()), (7, 0), "the whole window waits its turn");
+    // And the next window still fits once the first has gone.
+    let mut out = [0u8; crate::aprs_live::FRAME_MAX];
+    while q.pop(&mut out).is_some() {}
+    for _ in 0..7 {
+        assert!(q.push(&frame, 30));
+    }
+    assert_eq!(q.dropped(), 0);
+}
+
 /// A UI frame (two addresses, control, PID) with `info`, as a KISS client sends it.
 fn ax25(info: &[u8]) -> Vec<u8> {
     let mut f = Vec::new();

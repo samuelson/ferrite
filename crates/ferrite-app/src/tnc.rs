@@ -42,9 +42,12 @@ pub fn kiss_txdelay(asked: u8) -> u8 {
     asked.max(KISS_TXDELAY_MIN)
 }
 
-/// KISS-14 (decision 516): the bytes [`KissQueue`] holds, frames and their 3-byte headers: three of the longest
-/// frames, or about ten APRS packets.
-pub const KISS_QUEUE: usize = 1024;
+/// KISS-14 (decision 516): the bytes [`KissQueue`] holds, frames and their 3-byte headers: an AX.25 connected
+/// mode's whole window at the largest frame — seven of 255 bytes of information are 7 x (15 + 255 + 3) = 1911, or
+/// about fourteen APRS packets. It was 1024, three of the longest frames: enough for APRS packets, too little for a
+/// packet session, whose fourth frame of every window was dropped and had to be resent (found on the air, Dec 4,
+/// 2026: the session connected, then stalled).
+pub const KISS_QUEUE: usize = 2048;
 
 /// KISS-14 (decision 516): the client's frames waiting to go, in order, each with the TX delay it was sent with
 /// (KISS-2). A client sends several frames at once (an AX.25 connection's window, a message and a position);
