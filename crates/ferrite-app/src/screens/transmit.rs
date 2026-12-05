@@ -200,7 +200,9 @@ pub fn auto_tx(app: &mut App, slot: u8, what: &[u8]) -> bool {
     let f = tx_freq(app, slot);
     let why: &[u8] = if txplan::emergency(f) {
         b"emergency frequency"
-    } else if app.set.callsign.as_bytes().is_empty() {
+    } else if app.set.callsign.as_bytes().is_empty() && what != b"KISS" {
+        // KISS-17.1: a KISS client's frames carry their own callsigns (the host's), so the TNC keys without the
+        // radio's: a packet session is the host's business, not APRS's.
         b"no callsign set"
     } else if app.set.callsign.as_bytes().split(|&c| c == b'-').next().map_or(0, <[u8]>::len) > AX25_CALL && what != b"KISS" && what != b"SSTV" {
         // SETUP-13: AX.25 carries 6; KISS frames carry the client's own addresses; SSTV draws it, any length. An

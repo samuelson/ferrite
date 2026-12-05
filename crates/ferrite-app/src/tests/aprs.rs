@@ -1019,6 +1019,31 @@ fn kiss_frame_keys_c_and_a_refusal_is_its_own() {
     assert_eq!(data_refused(&tx, 5), None, "keyed");
 }
 
+/// KISS-17.1: a KISS client's frames carry their own callsigns, so the TNC keys without the radio's callsign set
+/// (a Winlink or packet host never needs one); the radio's own frames still do. Everything else the radio checks
+/// applies as for any key-up: a region, a channel it may transmit on.
+#[test]
+fn kiss_keys_without_the_radios_callsign() {
+    use crate::screens::transmit::{data_key, data_unkey};
+    let mut a = A::new();
+    a.app.radio.tx_built = true;
+    a.app.set_region(Some(Region::Us), false);
+    a.app.set.set_callsign(b""); // never set: the host's frames have their own
+    a.app.set.kiss_port = 1; // 0 5 3's KISS, on the cable
+    a.tick();
+    a.cmds();
+    assert!(data_key(&mut a.app, APRS_SLOT, 0, b"KISS"), "the TNC keys without it");
+    let c = a.cmds();
+    assert!(c.contains(&RadioCmd::TransmitData { slot: APRS_SLOT, power: 0, on: true }), "{c:?}");
+    assert!(c.iter().any(|c| matches!(c, RadioCmd::TxPlan { tx: 14_439_000, .. })), "on the TNC's frequency: {c:?}");
+    // Our own frames do need it: a beacon with no callsign isn't sent (APRS-8).
+    data_unkey(&mut a.app, APRS_SLOT);
+    assert!(!data_key(&mut a.app, APRS_SLOT, 0, b"Beacon"));
+    // With one set, our own frames go as before.
+    a.app.set.set_callsign(b"VE7XYZ");
+    assert!(data_key(&mut a.app, APRS_SLOT, 0, b"Beacon"), "APRS frames key with a callsign");
+}
+
 /// A UI frame (two addresses, control, PID) with `info`, as a KISS client sends it.
 fn ax25(info: &[u8]) -> Vec<u8> {
     let mut f = Vec::new();

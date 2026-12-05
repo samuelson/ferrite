@@ -346,8 +346,11 @@ impl Aprs {
                 self.tnc.drop_front();
                 self.tnc.trying();
                 kiss_log(|b| b.push(b"kiss: not sent: no clear moment in 5 s"));
-                if let Some(why) = app.auto_tx_pause() {
-                    transmit::not_sent(app, b"KISS", why.as_bytes());
+                // KISS-13: the frame is dropped and the client retries as it sees fit. Said, as an APRS frame the
+                // channel kept busy is: a TNC that quietly sends nothing is unanswerable (KISS-17.2).
+                match app.auto_tx_pause() {
+                    Some(why) => transmit::not_sent(app, b"KISS", why.as_bytes()),
+                    None => transmit::not_sent(app, b"KISS", b"channel busy"),
                 }
             }
             // TX-51.3: and while automatic transmissions are paused it just waits (within KISS-13's 5 s).
