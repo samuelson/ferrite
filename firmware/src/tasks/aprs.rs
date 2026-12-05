@@ -264,6 +264,9 @@ impl Aprs {
                         self.tx = Tx::Idle;
                         return;
                     }
+                    // KISS-17.3: a "done" still pending belongs to an earlier key-up (one this task stopped
+                    // waiting for), never to this one.
+                    let _ = AFSK_DONE.try_take();
                     AFSK_TX.signal(out);
                     if what == "Beacon" {
                         extra.aprs.beacon_sent(now_s); // APRS-53: on the Sent page
@@ -335,6 +338,14 @@ impl Aprs {
                     transmit::data_unkey(app, SLOT_C);
                     self.tnc.discard_air();
                     self.cut = true;
+                } else if self.cut && now_ms.wrapping_sub(*at_ms) > 2 * PLAY_WAIT_MS {
+                    // KISS-17.3: the DSP task never said it stopped (a modulator that won't end). Waiting for it
+                    // for ever wedged the whole TNC — no key-up, and no AFSK capture either, so the radio went
+                    // deaf until a power cycle. Back to Idle anyway; a late "done" is dropped as the next key-up
+                    // starts.
+                    kiss_log(|b| b.push(b"aprs: the DSP task never stopped; going on"));
+                    self.cut = false;
+                    self.tx = Tx::Idle;
                 }
             }
             // KISS-2: the app's frame, exempt from the 30 s spacing, once the channel is clear (p-persistence).
